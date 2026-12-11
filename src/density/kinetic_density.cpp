@@ -67,7 +67,7 @@ std::vector<Smooth_periodic_function<double>>
 Density::generate_smooth_kinetic_density(K_point_set const& ks__) const
 {
     PROFILE("sirius::Density::generate_smooth_kinetic_density");
-    if (ctx_.processing_unit() != device_t::CPU || ctx_.spfft_coarse<T>().processing_unit() != SPFFT_PU_HOST) {
+    if (ctx_.processing_unit() != device_t::CPU || ctx_.spfft_coarse<T>().processing_unit() != device_t::CPU) {
         RTE_THROW("smooth kinetic-energy density currently requires CPU orbitals and FFTs");
     }
     if (ctx_.num_mag_dims() == 3) {

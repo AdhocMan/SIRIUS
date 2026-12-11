@@ -232,8 +232,8 @@ Density::Density(Simulation_context& ctx__, bool kinetic_density__)
         validate_external_xc_context(ctx_);
     }
     if (kinetic_density__ || ctx_.meta_gga() || external_xc_registered_) {
-        if (ctx_.processing_unit() != device_t::CPU || ctx_.spfft<double>().processing_unit() != SPFFT_PU_HOST ||
-            ctx_.spfft_coarse<double>().processing_unit() != SPFFT_PU_HOST || ctx_.num_mag_dims() == 3 ||
+        if (ctx_.processing_unit() != device_t::CPU || ctx_.spfft<double>().processing_unit() != device_t::CPU ||
+            ctx_.spfft_coarse<double>().processing_unit() != device_t::CPU || ctx_.num_mag_dims() == 3 ||
             ctx_.so_correction() || ctx_.full_potential() || (unit_cell_.num_paw_atoms() && !external_xc_registered_)) {
             RTE_THROW("kinetic density requires CPU scalar/collinear PW orbitals; PAW requires external XC");
         }
@@ -728,7 +728,7 @@ add_k_point_contribution_rg_collinear(fft::spfft_transform_type<T>& fft__, int i
     auto data_ptr = fft__.space_domain_data(fft__.processing_unit());
 
     switch (fft__.processing_unit()) {
-        case SPFFT_PU_HOST: {
+        case device_t::CPU: {
             if (gamma__) {
                 #pragma omp parallel for
                 for (int ir = 0; ir < nr__; ir++) {
@@ -744,7 +744,7 @@ add_k_point_contribution_rg_collinear(fft::spfft_transform_type<T>& fft__, int i
             }
             break;
         }
-        case SPFFT_PU_GPU: {
+        case device_t::GPU: {
 #if defined(SIRIUS_GPU)
             if (gamma__) {
                 update_density_rg_1_real_gpu(nr__, data_ptr, w__, density_rg__.at(memory_t::device, 0, ispn__));
@@ -773,12 +773,12 @@ add_k_point_contribution_rg_noncollinear(fft::spfft_transform_type<T>& fft__, T 
 
     /* this is a non-collinear case, so the wave-functions and FFT buffer are complex */
     switch (fft__.processing_unit()) {
-        case SPFFT_PU_HOST: {
+        case device_t::CPU: {
             auto inp = reinterpret_cast<std::complex<T>*>(data_ptr);
             std::copy(inp, inp + nr__, psi_r_up__.at(memory_t::host));
             break;
         }
-        case SPFFT_PU_GPU: {
+        case device_t::GPU: {
             acc::copy(psi_r_up__.at(memory_t::device), reinterpret_cast<std::complex<T>*>(data_ptr), nr__);
             break;
         }
@@ -792,7 +792,7 @@ add_k_point_contribution_rg_noncollinear(fft::spfft_transform_type<T>& fft__, T 
     auto& psi_r_up = psi_r_up__;
 
     switch (fft__.processing_unit()) {
-        case SPFFT_PU_HOST: {
+        case device_t::CPU: {
             #pragma omp parallel for
             for (int ir = 0; ir < nr__; ir++) {
                 auto r0 = (std::pow(psi_r_up[ir].real(), 2) + std::pow(psi_r_up[ir].imag(), 2)) * w__;
@@ -807,7 +807,7 @@ add_k_point_contribution_rg_noncollinear(fft::spfft_transform_type<T>& fft__, T 
             }
             break;
         }
-        case SPFFT_PU_GPU: {
+        case device_t::GPU: {
 #ifdef SIRIUS_GPU
             /* add up-up contribution */
             update_density_rg_1_complex_gpu(nr__, psi_r_up.at(memory_t::device), w__,
@@ -841,7 +841,7 @@ Density::add_k_point_contribution_rg(K_point<T>* kp__, std::array<wf::Wave_funct
                              mdarray_label("density_rg"));
     density_rg.zero();
 
-    if (fft.processing_unit() == SPFFT_PU_GPU) {
+    if (fft.processing_unit() == device_t::GPU) {
         density_rg.allocate(get_memory_pool(memory_t::device)).zero(memory_t::device);
     }
 
@@ -866,7 +866,7 @@ Density::add_k_point_contribution_rg(K_point<T>* kp__, std::array<wf::Wave_funct
     } else { /* non-collinear case */
         /* allocate on CPU or GPU */
         mdarray<std::complex<T>, 1> psi_r_up({nr}, get_memory_pool(memory_t::host));
-        if (fft.processing_unit() == SPFFT_PU_GPU) {
+        if (fft.processing_unit() == device_t::GPU) {
             psi_r_up.allocate(get_memory_pool(memory_t::device));
         }
 
@@ -889,7 +889,7 @@ Density::add_k_point_contribution_rg(K_point<T>* kp__, std::array<wf::Wave_funct
         }
     }
 
-    if (fft.processing_unit() == SPFFT_PU_GPU) {
+    if (fft.processing_unit() == device_t::GPU) {
         density_rg.copy_to(memory_t::host);
     }
 

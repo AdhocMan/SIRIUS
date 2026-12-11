@@ -34,9 +34,6 @@ namespace fft {
 class Gvec_fft;
 }
 } // namespace sirius
-namespace spfft {
-class Transform;
-}
 
 #ifdef SIRIUS_GPU
 extern "C" {

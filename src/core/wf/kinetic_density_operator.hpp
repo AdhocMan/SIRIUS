@@ -41,7 +41,7 @@ class Kinetic_density_operator
         for (int ig = 0; ig < gkvec_.count(); ig++) {
             work_[ig] = std::complex<T>(0, static_cast<T>(gkvec_.gkvec_cart(ig)[direction__])) * phi__[ig];
         }
-        fft_.backward(reinterpret_cast<T const*>(work_.at(memory_t::host)), SPFFT_PU_HOST);
+        fft_.backward(reinterpret_cast<T const*>(work_.at(memory_t::host)), device_t::CPU);
     }
 
   public:
@@ -50,13 +50,13 @@ class Kinetic_density_operator
         , gkvec_(gkvec__)
         , work_({gkvec__.count()})
     {
-        if (fft_.processing_unit() != SPFFT_PU_HOST) {
+        if (fft_.processing_unit() != device_t::CPU) {
             RTE_THROW("kinetic-density operator currently requires a host FFT");
         }
         if (fft_.num_local_elements() != gkvec_.count()) {
             RTE_THROW("kinetic-density operator: inconsistent FFT and G-vector sizes");
         }
-        bool real_fft = fft_.type() == SPFFT_TRANS_R2C;
+        bool real_fft = fft_.type() == fft::transform_t::r2c;
         if (real_fft != gkvec_.gvec().reduced()) {
             RTE_THROW("kinetic-density operator: inconsistent real FFT and G-vector reduction");
         }
@@ -71,10 +71,10 @@ class Kinetic_density_operator
     {
         for (int x = 0; x < 3; x++) {
             gradient(phi__, x);
-            auto ptr = fft_.space_domain_data(SPFFT_PU_HOST);
+            auto ptr = fft_.space_domain_data(device_t::CPU);
             #pragma omp parallel for schedule(static)
             for (int ir = 0; ir < fft_.local_slice_size(); ir++) {
-                T square = fft_.type() == SPFFT_TRANS_R2C
+                T square = fft_.type() == fft::transform_t::r2c
                                    ? ptr[ir] * ptr[ir]
                                    : std::norm(reinterpret_cast<std::complex<T> const*>(ptr)[ir]);
                 tau__[ir] += T(0.5) * weight__ * square;
@@ -93,7 +93,7 @@ class Kinetic_density_operator
         for (int x = 0; x < 3; x++) {
             gradient(phi__, x);
             fft::spfft_multiply<T>(fft_, [&](int ir) { return vtau__[ir]; });
-            fft_.forward(SPFFT_PU_HOST, reinterpret_cast<T*>(work_.at(memory_t::host)), SPFFT_FULL_SCALING);
+            fft_.forward(device_t::CPU, reinterpret_cast<T*>(work_.at(memory_t::host)), spfft::ScalingType::Full);
             #pragma omp parallel for schedule(static)
             for (int ig = 0; ig < gkvec_.count(); ig++) {
                 hphi__[ig] += std::complex<T>(0, static_cast<T>(-0.5 * gkvec_.gkvec_cart(ig)[x])) * work_[ig];

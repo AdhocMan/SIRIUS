@@ -77,8 +77,8 @@ void
 validate_external_xc_context(Simulation_context const& ctx__)
 {
     int failed = ctx__.full_potential() || ctx__.processing_unit() != device_t::CPU ||
-                 ctx__.spfft<double>().processing_unit() != SPFFT_PU_HOST ||
-                 ctx__.spfft_coarse<double>().processing_unit() != SPFFT_PU_HOST || ctx__.num_mag_dims() == 3 ||
+                 ctx__.spfft<double>().processing_unit() != device_t::CPU ||
+                 ctx__.spfft_coarse<double>().processing_unit() != device_t::CPU || ctx__.num_mag_dims() == 3 ||
                  ctx__.so_correction() || ctx__.veff_callback() || ctx__.cfg().parameters().precision_wf() != "fp64" ||
                  ctx__.cfg().parameters().veff_pw_cutoff() > 0 || !ctx__.xc_functionals().empty() ||
                  (ctx__.cb().external_xc_points_ && ctx__.use_symmetry() && ctx__.unit_cell().augment());
