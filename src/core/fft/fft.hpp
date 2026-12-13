@@ -173,15 +173,14 @@ class Transform
 
         if (comm__.size() == 1) {
             if (type__ == transform_t::c2c) {
-                c2c_.emplace(1, dim_x__, dim_y__, dim_z__, indices, spfft::ExponentSign::Positive, opts);
+                c2c_.emplace(1, dim_x__, dim_y__, dim_z__, indices, opts);
             } else {
                 r2c_.emplace(1, dim_x__, dim_y__, dim_z__, indices, opts);
             }
         } else {
             auto comm = spfft::mpi::make_communicator(comm__.native());
             if (type__ == transform_t::c2c) {
-                c2c_.emplace(comm, 1, dim_x__, dim_y__, dim_z__, local_z_length__, indices,
-                             spfft::ExponentSign::Positive, opts);
+                c2c_.emplace(comm, 1, dim_x__, dim_y__, dim_z__, local_z_length__, indices, opts);
             } else {
                 r2c_.emplace(comm, 1, dim_x__, dim_y__, dim_z__, local_z_length__, indices, opts);
             }
@@ -292,9 +291,9 @@ class Transform
     {
         auto out = this->buffer_ptr(output_location__);
         if (c2c_) {
-            c2c_->sparse_to_dense(input__, out);
+            c2c_->backward(input__, out);
         } else {
-            r2c_->sparse_to_dense(input__, reinterpret_cast<T*>(out));
+            r2c_->backward(input__, reinterpret_cast<T*>(out));
         }
     }
 
@@ -314,9 +313,9 @@ class Transform
     {
         auto in = this->buffer_ptr(input_location__);
         if (c2c_) {
-            c2c_->dense_to_sparse(in, output__, scaling__);
+            c2c_->forward(in, output__, scaling__);
         } else {
-            r2c_->dense_to_sparse(reinterpret_cast<T const*>(in), output__, scaling__);
+            r2c_->forward(reinterpret_cast<T const*>(in), output__, scaling__);
         }
     }
 
