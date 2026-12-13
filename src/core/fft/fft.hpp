@@ -16,6 +16,9 @@
 
 #include <spfft/spfft.hpp>
 #include <spfft/mpi.hpp>
+#if defined(SPFFT_GPU)
+#include <spfft/gpu.hpp>
+#endif
 #include <complex>
 #include <memory>
 #include <optional>
@@ -168,6 +171,13 @@ class Transform
         if (num_threads__ > 0) {
             opts.set_num_threads(num_threads__);
         }
+#if defined(SPFFT_GPU)
+        if (pu__ == device_t::GPU) {
+            /* enqueue on the legacy default stream: SIRIUS kernels and its (blocking) streams are ordered with it,
+               so SpFFT needs no host synchronization for device input and output */
+            spfft::gpu::set_stream(opts, nullptr);
+        }
+#endif
 
         std::span<int const> indices(indices__, 3 * static_cast<size_t>(num_local_elements__));
 
