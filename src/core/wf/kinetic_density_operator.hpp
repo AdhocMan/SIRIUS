@@ -32,16 +32,25 @@ class Kinetic_density_operator
     fft::spfft_transform_type<T>& fft_;
     fft::Gvec_fft const& gkvec_;
     mdarray<std::complex<T>, 1> work_;
+    mdarray<std::complex<T>, 1> work_out_;
 
+    /// Store a Cartesian component of the gradient of the wave-function in work_.
     void
-    gradient(std::complex<T> const* phi__, int direction__)
+    gradient_pw(std::complex<T> const* phi__, int direction__)
     {
         // i(G+k) preserves Hermitian symmetry for the real Gamma-point FFT.
         #pragma omp parallel for schedule(static)
         for (int ig = 0; ig < gkvec_.count(); ig++) {
             work_[ig] = std::complex<T>(0, static_cast<T>(gkvec_.gkvec_cart(ig)[direction__])) * phi__[ig];
         }
-        fft_.backward(reinterpret_cast<T const*>(work_.at(memory_t::host)), device_t::CPU);
+    }
+
+    /// Transform a Cartesian component of the gradient of the wave-function to the space-domain buffer.
+    void
+    gradient(std::complex<T> const* phi__, int direction__)
+    {
+        gradient_pw(phi__, direction__);
+        fft_.backward(work_.at(memory_t::host), device_t::CPU);
     }
 
   public:
@@ -49,6 +58,7 @@ class Kinetic_density_operator
         : fft_(fft__)
         , gkvec_(gkvec__)
         , work_({gkvec__.count()})
+        , work_out_({gkvec__.count()})
     {
         if (fft_.processing_unit() != device_t::CPU) {
             RTE_THROW("kinetic-density operator currently requires a host FFT");
@@ -83,7 +93,7 @@ class Kinetic_density_operator
     }
 
     /// Add the generalized-Kohn-Sham contribution of a real v_tau to host PW coefficients.
-    /** Input and output coefficient arrays must not overlap. The FFT workspace is overwritten. */
+    /** Input and output coefficient arrays must not overlap. */
     void
     add_potential(T const* vtau__, std::complex<T> const* phi__, std::complex<T>* hphi__)
     {
@@ -91,12 +101,12 @@ class Kinetic_density_operator
             RTE_THROW("kinetic-density operator does not support in-place application");
         }
         for (int x = 0; x < 3; x++) {
-            gradient(phi__, x);
-            fft::spfft_multiply<T>(fft_, [&](int ir) { return vtau__[ir]; });
-            fft_.forward(device_t::CPU, reinterpret_cast<T*>(work_.at(memory_t::host)), spfft::ScalingType::Full);
+            gradient_pw(phi__, x);
+            fft_.backward_multiply_forward(work_.at(memory_t::host), vtau__, work_out_.at(memory_t::host),
+                                           spfft::ScalingType::Full);
             #pragma omp parallel for schedule(static)
             for (int ig = 0; ig < gkvec_.count(); ig++) {
-                hphi__[ig] += std::complex<T>(0, static_cast<T>(-0.5 * gkvec_.gkvec_cart(ig)[x])) * work_[ig];
+                hphi__[ig] += std::complex<T>(0, static_cast<T>(-0.5 * gkvec_.gkvec_cart(ig)[x])) * work_out_[ig];
             }
         }
     }

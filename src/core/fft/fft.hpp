@@ -324,6 +324,33 @@ class Transform
     {
         this->forward(input_location__, reinterpret_cast<std::complex<T>*>(output__), scaling__);
     }
+
+    /// Fused backward transform, pointwise multiplication by a real field and forward transform.
+    /** Equivalent to backward(), multiplication of the space-domain data by \p multiplier and forward(), but the
+     *  space-domain buffer is neither used nor modified.
+     *  \param [in]  input       Frequency-domain input (complex values, host or device memory).
+     *  \param [in]  multiplier  Real field of local_slice_size() elements (host or device memory).
+     *  \param [out] output      Frequency-domain output (complex values, host or device memory); must not overlap
+     *                           with \p input.
+     *  \param [in]  scaling     Scaling of the output. */
+    void
+    backward_multiply_forward(std::complex<T> const* input__, T const* multiplier__, std::complex<T>* output__,
+                              spfft::ScalingType scaling__ = spfft::ScalingType::None)
+    {
+        if (c2c_) {
+            c2c_->backward_multiply_forward(input__, multiplier__, output__, scaling__);
+        } else {
+            r2c_->backward_multiply_forward(input__, multiplier__, output__, scaling__);
+        }
+    }
+
+    void
+    backward_multiply_forward(T const* input__, T const* multiplier__, T* output__,
+                              spfft::ScalingType scaling__ = spfft::ScalingType::None)
+    {
+        this->backward_multiply_forward(reinterpret_cast<std::complex<T> const*>(input__), multiplier__,
+                                        reinterpret_cast<std::complex<T>*>(output__), scaling__);
+    }
 };
 
 /// Type traits to handle SpFFT transform for different precision type.

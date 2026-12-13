@@ -485,17 +485,16 @@ Local_operator<T>::apply_h(fft::spfft_transform_type<T>& spfftk__, std::shared_p
             /* add to hphi_{u} */
             add_to_hphi(2, wf::band_index(i));
         } else { /* spin-collinear or non-magnetic case */
-            /* phi(G) -> phi(r) */
-            phi_to_r(spins__.begin(), wf::band_index(i));
-            /* multiply by effective potential */
-            mul_by_veff<T>(spfftk__, spfft_buf, veff_vec_, spins__.begin().get(), spfft_buf);
-            /* V(r)phi(r) -> [V*phi](G) */
-            vphi_to_G();
+            int s        = spins__.begin().get();
+            auto phi_mem = phi_fft[s].on_device() ? memory_t::device : memory_t::host;
+            /* phi(G) -> phi(r) -> V(r)phi(r) -> [V*phi](G); multiply by V+Bz or V-Bz in PP-PW case */
+            spfftk__.backward_multiply_forward(phi_fft[s].pw_coeffs_spfft(phi_mem, wf::band_index(i)),
+                                               veff_vec_[s]->values().at(spfft_mem),
+                                               reinterpret_cast<T*>(vphi_.at(spfft_mem)), spfft::ScalingType::Full);
             /* add kinetic energy */
             add_to_hphi(spins__.begin().get(), wf::band_index(i));
             if (tau_op) {
                 // Add the generalized Kohn-Sham term -1/2 div(v_tau grad(psi)).
-                int s = spins__.begin().get();
                 tau_op->add_potential(vtau_vec_[s]->values().at(memory_t::host),
                                       phi_fft[s].at(memory_t::host, 0, wf::band_index(i)),
                                       hphi_fft[s].at(memory_t::host, 0, wf::band_index(i)));
@@ -558,9 +557,31 @@ Local_operator<T>::apply_fplapw(fft::spfft_transform_type<T>& spfftk__, std::sha
     /* pointer to memory where SpFFT stores real-space data */
     auto spfft_buf = spfftk__.space_domain_data(spfft_pu);
 
+    /* gradient component of the wave-function and the result of its multiplication by a real-space function */
     mdarray<std::complex<T>, 1> buf_pw({gkvec_fft__->count()}, get_memory_pool(ctx_.host_memory_t()));
+    mdarray<std::complex<T>, 1> buf_vpw({gkvec_fft__->count()}, get_memory_pool(ctx_.host_memory_t()));
     if (ctx_.processing_unit() == device_t::GPU) {
         buf_pw.allocate(get_memory_pool(memory_t::device));
+        buf_vpw.allocate(get_memory_pool(memory_t::device));
+    }
+
+    /* real-space function which multiplies the gradient of the wave-function in the kinetic energy term */
+    int idx_kin{-1};
+    switch (ctx_.valence_relativity()) {
+        case relativity_t::iora:
+        case relativity_t::zora: {
+            /* inverse relative mass */
+            idx_kin = v_local_index_t::rm_inv;
+            break;
+        }
+        case relativity_t::none: {
+            /* step function */
+            idx_kin = v_local_index_t::theta;
+            break;
+        }
+        default: {
+            break;
+        }
     }
 
     auto phi_mem = phi_fft.on_device() ? memory_t::device : memory_t::host;
@@ -637,35 +658,23 @@ Local_operator<T>::apply_fplapw(fft::spfft_transform_type<T>& spfftk__, std::sha
                                       gkvec_cart_.at(mem, 0, x), buf_pw.at(mem));
                 }
 
-                /* transform Cartesian component of wave-function gradient to real space */
-                spfftk__.backward(reinterpret_cast<T const*>(buf_pw.at(mem)), spfft_pu);
-                /* multiply by real-space function */
-                switch (ctx_.valence_relativity()) {
-                    case relativity_t::iora:
-                    case relativity_t::zora: {
-                        /* multiply be inverse relative mass */
-                        mul_by_veff(spfftk__, spfft_buf, veff_vec_, v_local_index_t::rm_inv, spfft_buf);
-                        break;
-                    }
-                    case relativity_t::none: {
-                        /* multiply be step function */
-                        mul_by_veff(spfftk__, spfft_buf, veff_vec_, v_local_index_t::theta, spfft_buf);
-                        break;
-                    }
-                    default: {
-                        break;
-                    }
+                if (idx_kin >= 0) {
+                    /* transform Cartesian component of wave-function gradient to real space, multiply by
+                     * real-space function and transform back to PW domain */
+                    spfftk__.backward_multiply_forward(buf_pw.at(mem), veff_vec_[idx_kin]->values().at(spfft_mem),
+                                                       buf_vpw.at(mem), spfft::ScalingType::Full);
+                } else {
+                    spfftk__.backward(buf_pw.at(mem), spfft_pu);
+                    spfftk__.forward(spfft_pu, buf_vpw.at(mem), spfft::ScalingType::Full);
                 }
-                /* transform back to PW domain */
-                spfftk__.forward(spfft_pu, reinterpret_cast<T*>(buf_pw.at(mem)), spfft::ScalingType::Full);
                 if (is_host_memory(mem)) {
                     #pragma omp parallel for
                     for (int igloc = 0; igloc < gkvec_fft__->count(); igloc++) {
                         auto gvc = gkvec_fft__->gkvec_cart(igloc);
-                        wf_fft[0].pw_coeffs(igloc, wf::band_index(j)) += buf_pw[igloc] * static_cast<T>(0.5 * gvc[x]);
+                        wf_fft[0].pw_coeffs(igloc, wf::band_index(j)) += buf_vpw[igloc] * static_cast<T>(0.5 * gvc[x]);
                     }
                 } else {
-                    add_to_hphi_lapw_gpu(gkvec_fft__->count(), buf_pw.at(memory_t::device),
+                    add_to_hphi_lapw_gpu(gkvec_fft__->count(), buf_vpw.at(memory_t::device),
                                          gkvec_cart_.at(memory_t::device, 0, x),
                                          wf_fft[0].at(memory_t::device, 0, wf::band_index(j)));
                 }
