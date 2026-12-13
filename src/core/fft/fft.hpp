@@ -335,6 +335,20 @@ class Transform
         this->forward(input_location__, reinterpret_cast<std::complex<T>*>(output__), scaling__);
     }
 
+    /// Transform complex space-domain data from a given array to the frequency domain (C2C transforms only).
+    /** \param [in]  input    Space-domain data of local_slice_size() elements (host or device memory).
+     *  \param [out] output   Frequency-domain data (complex values, host or device memory).
+     *  \param [in]  scaling  Scaling of the output. */
+    void
+    forward(std::complex<T> const* input__, std::complex<T>* output__,
+            spfft::ScalingType scaling__ = spfft::ScalingType::None)
+    {
+        if (!c2c_) {
+            throw std::runtime_error("fft::Transform: complex space-domain input requires a C2C transform");
+        }
+        c2c_->forward(input__, output__, scaling__);
+    }
+
     /// Fused backward transform, pointwise multiplication by a real field and forward transform.
     /** Equivalent to backward(), multiplication of the space-domain data by \p multiplier and forward(), but the
      *  space-domain buffer is neither used nor modified.

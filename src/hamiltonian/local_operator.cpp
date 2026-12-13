@@ -418,6 +418,35 @@ Local_operator<T>::apply_h(fft::spfft_transform_type<T>& spfftk__, std::shared_p
         }
     };
 
+    /* apply the 2x2 potential to a spinor wave-function in real space; on output phi_u and phi_d are
+       replaced by hphi_u = V_{uu} phi_u + V_{ud} phi_d and hphi_d = V_{du} phi_u + V_{dd} phi_d, where
+       V_{uu} = V + Bz, V_{dd} = V - Bz, V_{ud} = Bx - iBy and V_{du} = Bx + iBy */
+    auto apply_veff_noncollinear = [&](std::complex<T>* phi_u, std::complex<T>* phi_d) {
+        switch (spfft_pu) {
+            case device_t::CPU: {
+                auto& v_uu = *veff_vec_[v_local_index_t::v0];
+                auto& v_dd = *veff_vec_[v_local_index_t::v1];
+                auto& bx   = *veff_vec_[2];
+                auto& by   = *veff_vec_[3];
+                #pragma omp parallel for schedule(static)
+                for (int ir = 0; ir < nr; ir++) {
+                    auto pu   = phi_u[ir];
+                    auto pd   = phi_d[ir];
+                    phi_u[ir] = v_uu.value(ir) * pu + std::complex<T>(bx.value(ir), -by.value(ir)) * pd;
+                    phi_d[ir] = v_dd.value(ir) * pd + std::complex<T>(bx.value(ir), by.value(ir)) * pu;
+                }
+                break;
+            }
+            case device_t::GPU: {
+                apply_veff_noncollinear_gpu(nr, veff_vec_[v_local_index_t::v0]->values().at(memory_t::device),
+                                            veff_vec_[v_local_index_t::v1]->values().at(memory_t::device),
+                                            veff_vec_[2]->values().at(memory_t::device),
+                                            veff_vec_[3]->values().at(memory_t::device), phi_u, phi_d);
+                break;
+            }
+        }
+    };
+
     std::unique_ptr<wf::Kinetic_density_operator<T>> tau_op;
     if (vtau_vec_[0]) {
         tau_op = std::make_unique<wf::Kinetic_density_operator<T>>(spfftk__, *gkvec_fft__);
@@ -452,38 +481,21 @@ Local_operator<T>::apply_h(fft::spfft_transform_type<T>& spfftk__, std::shared_p
             phi_to_r(wf::spin_index(0), wf::band_index(i));
             /* save phi_u(r) in temporary buf_rg array */
             copy_phi();
-            /* multiply phi_u(r) by effective potential */
-            mul_by_veff<T>(spfftk__, spfft_buf, veff_vec_, v_local_index_t::v0, spfft_buf);
-
-            /* V_{uu}(r)phi_{u}(r) -> [V*phi]_{u}(G) */
-            vphi_to_G();
-            /* add kinetic energy */
-            add_to_hphi(0, wf::band_index(i));
-            /* multiply phi_{u} by V_{du} and copy to FFT buffer */
-            mul_by_veff<T>(spfftk__, reinterpret_cast<T*>(buf_rg_.at(spfft_mem)), veff_vec_, 3, spfft_buf);
-            /* V_{du}(r)phi_{u}(r) -> [V*phi]_{d}(G) */
-            vphi_to_G();
-            /* add to hphi_{d} */
-            add_to_hphi(3, wf::band_index(i));
-
-            /* for the second spin component */
-
-            /* phi_d(G) -> phi_d(r) */
+            /* phi_d(G) -> phi_d(r); stays in the FFT buffer */
             phi_to_r(wf::spin_index(1), wf::band_index(i));
-            /* save phi_d(r) */
-            copy_phi();
-            /* multiply phi_d(r) by effective potential */
-            mul_by_veff<T>(spfftk__, spfft_buf, veff_vec_, v_local_index_t::v1, spfft_buf);
-            /* V_{dd}(r)phi_{d}(r) -> [V*phi]_{d}(G) */
+            /* apply the 2x2 potential in real space; the transform is linear, so the two contributions to each
+               spin component are summed before the forward transform:
+                 buf_rg     : hphi_u(r) = V_{uu}(r)phi_u(r) + V_{ud}(r)phi_d(r)
+                 FFT buffer : hphi_d(r) = V_{du}(r)phi_u(r) + V_{dd}(r)phi_d(r) */
+            apply_veff_noncollinear(buf_rg_.at(spfft_mem), reinterpret_cast<std::complex<T>*>(spfft_buf));
+            /* [V*phi]_{d}(r) -> [V*phi]_{d}(G) */
             vphi_to_G();
-            /* add kinetic energy */
+            /* add to hphi_{d} with kinetic energy */
             add_to_hphi(1, wf::band_index(i));
-            /* multiply phi_{d} by V_{ud} and copy to FFT buffer */
-            mul_by_veff<T>(spfftk__, reinterpret_cast<T*>(buf_rg_.at(spfft_mem)), veff_vec_, 2, spfft_buf);
-            /* V_{ud}(r)phi_{d}(r) -> [V*phi]_{u}(G) */
-            vphi_to_G();
-            /* add to hphi_{u} */
-            add_to_hphi(2, wf::band_index(i));
+            /* [V*phi]_{u}(r) -> [V*phi]_{u}(G) */
+            spfftk__.forward(buf_rg_.at(spfft_mem), vphi_.at(spfft_mem), spfft::ScalingType::Full);
+            /* add to hphi_{u} with kinetic energy */
+            add_to_hphi(0, wf::band_index(i));
         } else { /* spin-collinear or non-magnetic case */
             int s        = spins__.begin().get();
             auto phi_mem = phi_fft[s].on_device() ? memory_t::device : memory_t::host;

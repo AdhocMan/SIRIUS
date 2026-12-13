@@ -78,6 +78,14 @@ void
 mul_by_veff_complex_complex_gpu_double(int nr__, void const* in__, double pref__, void const* vx__, void const* vy__,
                                        void* out__);
 
+void
+apply_veff_noncollinear_gpu_float(int nr__, void const* v_uu__, void const* v_dd__, void const* bx__,
+                                  void const* by__, void* phi_u__, void* phi_d__);
+
+void
+apply_veff_noncollinear_gpu_double(int nr__, void const* v_uu__, void const* v_dd__, void const* bx__,
+                                   void const* by__, void* phi_u__, void* phi_d__);
+
 } // extern C
 #endif
 
@@ -124,6 +132,24 @@ mul_by_veff_complex_complex_gpu(int nr__, std::complex<T> const* in__, T pref__,
     }
     if (std::is_same<T, double>::value) {
         mul_by_veff_complex_complex_gpu_double(nr__, in__, pref__, vx__, vy__, out__);
+    }
+#else
+    RTE_THROW("not compiled with GPU support");
+#endif
+}
+
+/// Apply the 2x2 effective potential to a spinor wave-function in real space (see the GPU kernel).
+template <typename T>
+inline void
+apply_veff_noncollinear_gpu(int nr__, T const* v_uu__, T const* v_dd__, T const* bx__, T const* by__,
+                            std::complex<T>* phi_u__, std::complex<T>* phi_d__)
+{
+#ifdef SIRIUS_GPU
+    if (std::is_same<T, float>::value) {
+        apply_veff_noncollinear_gpu_float(nr__, v_uu__, v_dd__, bx__, by__, phi_u__, phi_d__);
+    }
+    if (std::is_same<T, double>::value) {
+        apply_veff_noncollinear_gpu_double(nr__, v_uu__, v_dd__, bx__, by__, phi_u__, phi_d__);
     }
 #else
     RTE_THROW("not compiled with GPU support");

@@ -94,6 +94,26 @@ mul_by_veff_complex_complex_gpu_kernel(int nr__, gpu_complex_type<T> const* in__
     }
 }
 
+/// Apply the 2x2 effective potential to a spinor wave-function in real space.
+/** On input phi_u and phi_d hold the spinor components, on output they hold
+ *    hphi_u = (V + Bz) phi_u + (Bx - iBy) phi_d
+ *    hphi_d = (Bx + iBy) phi_u + (V - Bz) phi_d */
+template <typename T>
+__global__ void
+apply_veff_noncollinear_gpu_kernel(int nr__, T const* v_uu__, T const* v_dd__, T const* bx__, T const* by__,
+        gpu_complex_type<T>* phi_u__, gpu_complex_type<T>* phi_d__)
+{
+    int i = blockDim.x * blockIdx.x + threadIdx.x;
+    if (i < nr__) {
+        auto pu = phi_u__[i];
+        auto pd = phi_d__[i];
+        phi_u__[i] = add_accNumbers(mul_accNumbers(v_uu__[i], pu),
+                                    mul_accNumbers(pd, make_accComplex(bx__[i], -by__[i])));
+        phi_d__[i] = add_accNumbers(mul_accNumbers(v_dd__[i], pd),
+                                    mul_accNumbers(pu, make_accComplex(bx__[i], by__[i])));
+    }
+}
+
 /// Update the hphi wave functions.
 /** The following operation is performed:
  *    hphi[ig] += (alpha *  pw_ekin[ig] * phi[ig] + vphi[ig])
@@ -238,6 +258,28 @@ mul_by_veff_complex_complex_gpu_double(int nr__, gpu_complex_type<double> const*
 
     accLaunchKernel((mul_by_veff_complex_complex_gpu_kernel<double>), dim3(grid_b), dim3(grid_t), 0, 0,
             nr__, in__, pref__, vx__, vy__, out__);
+}
+
+void
+apply_veff_noncollinear_gpu_float(int nr__, float const* v_uu__, float const* v_dd__, float const* bx__,
+        float const* by__, gpu_complex_type<float>* phi_u__, gpu_complex_type<float>* phi_d__)
+{
+    dim3 grid_t(64);
+    dim3 grid_b(num_blocks(nr__, grid_t.x));
+
+    accLaunchKernel((apply_veff_noncollinear_gpu_kernel<float>), dim3(grid_b), dim3(grid_t), 0, 0,
+            nr__, v_uu__, v_dd__, bx__, by__, phi_u__, phi_d__);
+}
+
+void
+apply_veff_noncollinear_gpu_double(int nr__, double const* v_uu__, double const* v_dd__, double const* bx__,
+        double const* by__, gpu_complex_type<double>* phi_u__, gpu_complex_type<double>* phi_d__)
+{
+    dim3 grid_t(64);
+    dim3 grid_b(num_blocks(nr__, grid_t.x));
+
+    accLaunchKernel((apply_veff_noncollinear_gpu_kernel<double>), dim3(grid_b), dim3(grid_t), 0, 0,
+            nr__, v_uu__, v_dd__, bx__, by__, phi_u__, phi_d__);
 }
 
 }
